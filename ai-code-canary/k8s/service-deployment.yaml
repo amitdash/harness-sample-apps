@@ -1,0 +1,36 @@
+# The Service selector deliberately uses only the application label.
+# Harness adds harness.io/track=stable|canary to pods; do not put that key here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-canary-demo
+spec:
+  selector:
+    app: ai-canary-demo
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-canary-demo
+  labels:
+    app: ai-canary-demo
+spec:
+  # Twenty replicas make 5%, 10%, and 50% exact pod counts before any traffic routing.
+  replicas: 20
+  selector:
+    matchLabels:
+      app: ai-canary-demo
+  template:
+    metadata:
+      labels:
+        app: ai-canary-demo
+    spec:
+      containers:
+        - name: application
+          image: "REPLACE_ME_IMAGE_REPOSITORY:REPLACE_ME_IMAGE_TAG"
+          ports:
+            - containerPort: 8080

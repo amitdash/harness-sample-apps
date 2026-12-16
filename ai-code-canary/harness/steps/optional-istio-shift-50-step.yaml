@@ -1,0 +1,19 @@
+# Optional later phase: inherit the initial Canary Deploy config and shift to 50/50.
+step:
+  name: Shift Exact 50 Percent Traffic to Canary
+  identifier: shift_exact_50_percent_traffic_to_canary
+  type: K8sTrafficRouting
+  timeout: 10m
+  spec:
+    type: inherit
+    trafficRouting:
+      routes:
+        - route:
+            name: primary
+            destinations:
+              - destination:
+                  host: stable
+                  weight: 50
+              - destination:
+                  host: canary
+                  weight: 50

@@ -1,0 +1,77 @@
+# Two complementary Harness v0 GitHub webhook triggers; replace every REPLACE_ME_* value.
+# Both require a merged PR into main. The documented JEXL loop compares label.name exactly.
+trigger:
+  name: Merged AI Generated PR
+  identifier: merged_ai_generated_pr
+  enabled: true
+  description: Selects the strict canary path only when an exact ai-generated label is present.
+  tags: {}
+  orgIdentifier: REPLACE_ME_ORG_IDENTIFIER
+  projectIdentifier: REPLACE_ME_PROJECT_IDENTIFIER
+  pipelineIdentifier: ai_generated_code_canary
+  source:
+    type: Webhook
+    spec:
+      type: Github
+      spec:
+        type: PullRequest
+        spec:
+          connectorRef: REPLACE_ME_GITHUB_CONNECTOR_REF
+          repoName: REPLACE_ME_REPOSITORY_NAME
+          autoAbortPreviousExecutions: false
+          payloadConditions:
+            - key: targetBranch
+              operator: Equals
+              value: main
+            - key: <+trigger.payload.pull_request.merged>
+              operator: Equals
+              value: "true"
+          headerConditions: []
+          jexlCondition: 'for (label : <+trigger.payload.pull_request.labels>) { if (label.name == "ai-generated") { return true; } }; return false;'
+          actions:
+            - Close
+  inputYaml: |
+    pipeline:
+      identifier: ai_generated_code_canary
+      variables:
+        - name: ai_generated
+          type: String
+          value: "true"
+---
+trigger:
+  name: Merged Standard PR
+  identifier: merged_standard_pr
+  enabled: true
+  description: Selects the standard path only when the exact ai-generated label is absent.
+  tags: {}
+  orgIdentifier: REPLACE_ME_ORG_IDENTIFIER
+  projectIdentifier: REPLACE_ME_PROJECT_IDENTIFIER
+  pipelineIdentifier: ai_generated_code_canary
+  source:
+    type: Webhook
+    spec:
+      type: Github
+      spec:
+        type: PullRequest
+        spec:
+          connectorRef: REPLACE_ME_GITHUB_CONNECTOR_REF
+          repoName: REPLACE_ME_REPOSITORY_NAME
+          autoAbortPreviousExecutions: false
+          payloadConditions:
+            - key: targetBranch
+              operator: Equals
+              value: main
+            - key: <+trigger.payload.pull_request.merged>
+              operator: Equals
+              value: "true"
+          headerConditions: []
+          jexlCondition: 'for (label : <+trigger.payload.pull_request.labels>) { if (label.name == "ai-generated") { return false; } }; return true;'
+          actions:
+            - Close
+  inputYaml: |
+    pipeline:
+      identifier: ai_generated_code_canary
+      variables:
+        - name: ai_generated
+          type: String
+          value: "false"

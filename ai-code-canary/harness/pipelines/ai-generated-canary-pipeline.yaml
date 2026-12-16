@@ -1,0 +1,313 @@
+# Harness v0 pipeline. Replace every REPLACE_ME_* value before use.
+# The referenced monitored-service template must contain a configured Prometheus health source.
+# Enable "Fail On No Analysis" on each Verify step in the step UI; the canary_traffic_guard_* steps fail closed in YAML.
+pipeline:
+  name: AI-Generated Code Canary
+  identifier: ai_generated_code_canary
+  orgIdentifier: REPLACE_ME_ORG_IDENTIFIER
+  projectIdentifier: REPLACE_ME_PROJECT_IDENTIFIER
+  variables:
+    - name: ai_generated
+      type: String
+      value: '<+input>.allowedValues(true,false).default(true)'
+  stages:
+    - stage:
+        name: Deploy to Production
+        identifier: deploy_to_production
+        description: Risk-based Kubernetes canary with continuous verification and native rollback.
+        type: Deployment
+        spec:
+          deploymentType: Kubernetes
+          service:
+            serviceRef: REPLACE_ME_SERVICE_REF
+          environment:
+            environmentRef: REPLACE_ME_PROD_ENVIRONMENT_REF
+            deployToAll: false
+            infrastructureDefinitions:
+              - identifier: REPLACE_ME_PROD_K8S_INFRASTRUCTURE
+          execution:
+            steps:
+              # Standard path: 10% of the replicas declared in the service manifest.
+              - step:
+                  name: Standard Canary 10 Percent
+                  identifier: standard_canary_10
+                  type: K8sCanaryDeploy
+                  timeout: 10m
+                  when:
+                    stageStatus: Success
+                    condition: '<+pipeline.variables.ai_generated> == "false"'
+                  spec:
+                    skipDryRun: false
+                    instanceSelection:
+                      type: Percentage
+                      spec:
+                        percentage: 10
+              - step:
+                  name: Canary Traffic Guard Standard
+                  identifier: canary_traffic_guard_standard
+                  type: ShellScript
+                  timeout: 10m
+                  when:
+                    stageStatus: Success
+                    condition: '<+pipeline.variables.ai_generated> == "false"'
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |-
+                          set -euo pipefail
+                          sleep "$WARMUP_SECONDS"
+                          body=$(curl -sfG "$PROMETHEUS_URL/api/v1/query" --data-urlencode "query=$CANARY_TRAFFIC_QUERY")
+                          echo "$body"
+                          if echo "$body" | grep -q '"result":\[\]'; then
+                            echo "No canary request series found; failing closed."
+                            exit 1
+                          fi
+                          value=$(echo "$body" | sed -n 's/.*"value":\[[^,]*,"\([^"]*\)"\].*/\1/p')
+                          awk -v v="$value" -v min="$MIN_CANARY_REQUESTS" 'BEGIN { exit !(v + 0 >= min + 0) }' || {
+                            echo "Canary received $value requests (< $MIN_CANARY_REQUESTS); failing closed."
+                            exit 1
+                          }
+                    environmentVariables:
+                      - name: PROMETHEUS_URL
+                        type: String
+                        value: REPLACE_ME_PROMETHEUS_URL
+                      - name: CANARY_TRAFFIC_QUERY
+                        type: String
+                        value: 'sum(increase(REPLACE_ME_REQUESTS_METRIC{app="ai-canary-demo",REPLACE_ME_TRACK_LABEL="canary"}[2m]))'
+                      - name: MIN_CANARY_REQUESTS
+                        type: String
+                        value: "50"
+                      - name: WARMUP_SECONDS
+                        type: String
+                        value: "120"
+                    outputVariables: []
+                  failureStrategies:
+                    - onFailure:
+                        errors:
+                          - AllErrors
+                        action:
+                          type: StageRollback
+              - step:
+                  name: Verify Standard Canary
+                  identifier: verify_standard_canary
+                  type: Verify
+                  timeout: 15m
+                  when:
+                    stageStatus: Success
+                    condition: '<+pipeline.variables.ai_generated> == "false"'
+                  spec:
+                    type: Canary
+                    spec:
+                      duration: 5m
+                      sensitivity: HIGH
+                      deploymentTag: <+serviceConfig.artifacts.primary.tag>
+                      supportedDataTypesForVerification:
+                        - TIME_SERIES
+                    monitoredService:
+                      type: Template
+                      spec:
+                        monitoredServiceTemplateRef: REPLACE_ME_PROMETHEUS_MONITORED_SERVICE_TEMPLATE_REF
+                        versionLabel: REPLACE_ME_MONITORED_SERVICE_TEMPLATE_VERSION
+                        templateInputs: {}
+
+              # AI-labelled path: less initial exposure and a longer observation window.
+              - step:
+                  name: AI Canary 5 Percent
+                  identifier: ai_canary_5
+                  type: K8sCanaryDeploy
+                  timeout: 10m
+                  when:
+                    stageStatus: Success
+                    condition: '<+pipeline.variables.ai_generated> == "true"'
+                  spec:
+                    skipDryRun: false
+                    instanceSelection:
+                      type: Percentage
+                      spec:
+                        percentage: 5
+              - step:
+                  name: Canary Traffic Guard AI
+                  identifier: canary_traffic_guard_ai
+                  type: ShellScript
+                  timeout: 10m
+                  when:
+                    stageStatus: Success
+                    condition: '<+pipeline.variables.ai_generated> == "true"'
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |-
+                          set -euo pipefail
+                          sleep "$WARMUP_SECONDS"
+                          body=$(curl -sfG "$PROMETHEUS_URL/api/v1/query" --data-urlencode "query=$CANARY_TRAFFIC_QUERY")
+                          echo "$body"
+                          if echo "$body" | grep -q '"result":\[\]'; then
+                            echo "No canary request series found; failing closed."
+                            exit 1
+                          fi
+                          value=$(echo "$body" | sed -n 's/.*"value":\[[^,]*,"\([^"]*\)"\].*/\1/p')
+                          awk -v v="$value" -v min="$MIN_CANARY_REQUESTS" 'BEGIN { exit !(v + 0 >= min + 0) }' || {
+                            echo "Canary received $value requests (< $MIN_CANARY_REQUESTS); failing closed."
+                            exit 1
+                          }
+                    environmentVariables:
+                      - name: PROMETHEUS_URL
+                        type: String
+                        value: REPLACE_ME_PROMETHEUS_URL
+                      - name: CANARY_TRAFFIC_QUERY
+                        type: String
+                        value: 'sum(increase(REPLACE_ME_REQUESTS_METRIC{app="ai-canary-demo",REPLACE_ME_TRACK_LABEL="canary"}[2m]))'
+                      - name: MIN_CANARY_REQUESTS
+                        type: String
+                        value: "50"
+                      - name: WARMUP_SECONDS
+                        type: String
+                        value: "120"
+                    outputVariables: []
+                  failureStrategies:
+                    - onFailure:
+                        errors:
+                          - AllErrors
+                        action:
+                          type: StageRollback
+              - step:
+                  name: Verify AI Canary Longer
+                  identifier: verify_ai_canary_longer
+                  type: Verify
+                  timeout: 25m
+                  when:
+                    stageStatus: Success
+                    condition: '<+pipeline.variables.ai_generated> == "true"'
+                  spec:
+                    type: Canary
+                    spec:
+                      duration: 15m
+                      sensitivity: HIGH
+                      deploymentTag: <+serviceConfig.artifacts.primary.tag>
+                      supportedDataTypesForVerification:
+                        - TIME_SERIES
+                    monitoredService:
+                      type: Template
+                      spec:
+                        monitoredServiceTemplateRef: REPLACE_ME_PROMETHEUS_MONITORED_SERVICE_TEMPLATE_REF
+                        versionLabel: REPLACE_ME_MONITORED_SERVICE_TEMPLATE_VERSION
+                        templateInputs: {}
+
+              # Shared second gate: increase the same canary to 50%, then verify again.
+              - step:
+                  name: Expand Canary 50 Percent
+                  identifier: expand_canary_50
+                  type: K8sCanaryDeploy
+                  timeout: 10m
+                  spec:
+                    skipDryRun: false
+                    instanceSelection:
+                      type: Percentage
+                      spec:
+                        percentage: 50
+              - step:
+                  name: Canary Traffic Guard Expanded
+                  identifier: canary_traffic_guard_expanded
+                  type: ShellScript
+                  timeout: 10m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |-
+                          set -euo pipefail
+                          sleep "$WARMUP_SECONDS"
+                          body=$(curl -sfG "$PROMETHEUS_URL/api/v1/query" --data-urlencode "query=$CANARY_TRAFFIC_QUERY")
+                          echo "$body"
+                          if echo "$body" | grep -q '"result":\[\]'; then
+                            echo "No canary request series found; failing closed."
+                            exit 1
+                          fi
+                          value=$(echo "$body" | sed -n 's/.*"value":\[[^,]*,"\([^"]*\)"\].*/\1/p')
+                          awk -v v="$value" -v min="$MIN_CANARY_REQUESTS" 'BEGIN { exit !(v + 0 >= min + 0) }' || {
+                            echo "Canary received $value requests (< $MIN_CANARY_REQUESTS); failing closed."
+                            exit 1
+                          }
+                    environmentVariables:
+                      - name: PROMETHEUS_URL
+                        type: String
+                        value: REPLACE_ME_PROMETHEUS_URL
+                      - name: CANARY_TRAFFIC_QUERY
+                        type: String
+                        value: 'sum(increase(REPLACE_ME_REQUESTS_METRIC{app="ai-canary-demo",REPLACE_ME_TRACK_LABEL="canary"}[2m]))'
+                      - name: MIN_CANARY_REQUESTS
+                        type: String
+                        value: "50"
+                      - name: WARMUP_SECONDS
+                        type: String
+                        value: "120"
+                    outputVariables: []
+                  failureStrategies:
+                    - onFailure:
+                        errors:
+                          - AllErrors
+                        action:
+                          type: StageRollback
+              - step:
+                  name: Verify Expanded Canary
+                  identifier: verify_expanded_canary
+                  type: Verify
+                  timeout: 20m
+                  spec:
+                    type: Canary
+                    spec:
+                      duration: 10m
+                      sensitivity: HIGH
+                      deploymentTag: <+serviceConfig.artifacts.primary.tag>
+                      supportedDataTypesForVerification:
+                        - TIME_SERIES
+                    monitoredService:
+                      type: Template
+                      spec:
+                        monitoredServiceTemplateRef: REPLACE_ME_PROMETHEUS_MONITORED_SERVICE_TEMPLATE_REF
+                        versionLabel: REPLACE_ME_MONITORED_SERVICE_TEMPLATE_VERSION
+                        templateInputs: {}
+
+              # Remove the temporary canary before promoting the new version to all replicas.
+              - step:
+                  name: Delete Validated Canary
+                  identifier: delete_validated_canary
+                  type: K8sCanaryDelete
+                  timeout: 10m
+                  spec: {}
+              - step:
+                  name: Full Rolling Deployment
+                  identifier: full_rolling_deployment
+                  type: K8sRollingDeploy
+                  timeout: 15m
+                  spec:
+                    skipDryRun: false
+                    pruningEnabled: false
+            rollbackSteps:
+              - step:
+                  name: Rollback Delete Canary
+                  identifier: rollback_delete_canary
+                  type: K8sCanaryDelete
+                  timeout: 10m
+                  spec: {}
+              - step:
+                  name: Rollback Stable Release
+                  identifier: rollback_stable_release
+                  type: K8sRollingRollback
+                  timeout: 15m
+                  spec:
+                    pruningEnabled: false
+        failureStrategies:
+          - onFailure:
+              errors:
+                - Verification
+              action:
+                type: StageRollback
