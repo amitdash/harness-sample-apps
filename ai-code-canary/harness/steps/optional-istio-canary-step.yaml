@@ -1,0 +1,30 @@
+# Optional initial Istio config on K8sCanaryDeploy: 90% stable, 10% canary.
+# Requires Istio, the VirtualService CRD, and sidecar injection in the target namespace.
+step:
+  name: Canary with Exact 10 Percent Traffic
+  identifier: canary_with_exact_10_percent_traffic
+  type: K8sCanaryDeploy
+  timeout: 10m
+  spec:
+    skipDryRun: false
+    instanceSelection:
+      type: Percentage
+      spec:
+        percentage: 10
+    trafficRouting:
+      provider: istio
+      spec:
+        name: virtual-service-<+service.name>
+        hosts:
+          - REPLACE_ME_APPLICATION_HOSTNAME
+        routes:
+          - route:
+              type: http
+              name: primary
+              destinations:
+                - destination:
+                    host: stable
+                    weight: 90
+                - destination:
+                    host: canary
+                    weight: 10
