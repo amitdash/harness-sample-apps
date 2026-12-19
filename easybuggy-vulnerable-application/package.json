@@ -23,6 +23,6 @@
     "mkdirp": "0.5.1",
     "handlebars": "4.0.5",
     "jsonwebtoken": "5.7.0",
-    "mongoose": "6.13.13"
+    "mongoose": "9.12.2"
   }
 }
